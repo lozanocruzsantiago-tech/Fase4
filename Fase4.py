@@ -754,3 +754,156 @@ class GestorSoftwareFJ:
         except SoftwareFJError as exc:
             self.logger.error("Error al cancelar reserva '%s': %s", clave, exc)
             raise
+            """Simulación integral del sistema de Software FJ (12 operaciones con manejo de errores)."""
+
+from exceptions import SoftwareFJError
+from manager import GestorSoftwareFJ
+from models import Cliente
+from services import AlquilerEquipo, AsesoriaEspecializada, ReservaSala
+
+
+def ejecutar_operacion(nombre_op: str, accion) -> None:
+    """Ejecuta una operación de prueba y garantiza que el programa continúe ante errores."""
+    print(f"\n--- {nombre_op} ---")
+    try:
+        accion()
+    except SoftwareFJError as exc:
+        print(f"Controlado en simulación -> {exc}")
+    except Exception as exc:
+        print(f"Error inesperado capturado -> {exc}")
+
+
+def main() -> None:
+    gestor = GestorSoftwareFJ(archivo_log="software_fj.log")
+    print("Iniciando simulación del sistema Software FJ (sin base de datos)...")
+
+    # Op 1: Registro válido de cliente
+    ejecutar_operacion(
+        "Operación 1: Registro válido de cliente (CLI-01)",
+        lambda: gestor.registrar_cliente(
+            Cliente("CLI-01", "Laura Mendoza", "laura.mendoza@empresa.co", "3104567890")
+        ),
+    )
+
+    # Op 2: Registro válido de segundo cliente
+    ejecutar_operacion(
+        "Operación 2: Registro válido de cliente (CLI-02)",
+        lambda: gestor.registrar_cliente(
+            Cliente("CLI-02", "Carlos Ruiz", "cruiz@correo.org", "3009876543")
+        ),
+    )
+
+    # Op 3: Registro inválido de cliente (correo mal formado / dato faltante)
+    ejecutar_operacion(
+        "Operación 3: Registro inválido de cliente (correo inválido)",
+        lambda: gestor.registrar_cliente(
+            Cliente("CLI-03", "Andrés Gómez", "correo_sin_arroba", "3120001122")
+        ),
+    )
+
+    # Op 4: Registro inválido de cliente (parámetro faltante)
+    ejecutar_operacion(
+        "Operación 4: Registro inválido de cliente (nombre vacío)",
+        lambda: gestor.registrar_cliente(
+            Cliente("CLI-04", "   ", "valido@dominio.com", "3151112233")
+        ),
+    )
+
+    # Op 5: Creación válida de servicio de reserva de sala
+    ejecutar_operacion(
+        "Operación 5: Creación válida de servicio Sala (SAL-01)",
+        lambda: gestor.registrar_servicio(
+            ReservaSala("SAL-01", "Sala Ejecutiva Norte", 80.0, capacidad_maxima=20)
+        ),
+    )
+
+    # Op 6: Creación válida de servicio de alquiler de equipos
+    ejecutar_operacion(
+        "Operación 6: Creación válida de servicio Equipo (EQ-01)",
+        lambda: gestor.registrar_servicio(
+            AlquilerEquipo("EQ-01", "Laptop Desarrollador i7", 25.0, stock_disponible=10)
+        ),
+    )
+
+    # Op 7: Creación válida de servicio de asesoría especializada
+    ejecutar_operacion(
+        "Operación 7: Creación válida de servicio Asesoría (ASE-01)",
+        lambda: gestor.registrar_servicio(
+            AsesoriaEspecializada(
+                "ASE-01", "Arquitectura de Software", 120.0, especialidad="Cloud & POO"
+            )
+        ),
+    )
+
+    # Op 8: Creación incorrecta de servicio (tarifa inconsistente / cero o negativa)
+    ejecutar_operacion(
+        "Operación 8: Creación incorrecta de servicio (tarifa base cero)",
+        lambda: gestor.registrar_servicio(
+            AlquilerEquipo("EQ-02", "Proyector 4K", 0.0, stock_disponible=3)
+        ),
+    )
+
+    # Op 9: Reserva exitosa de sala con descuento e impuesto personalizados
+    ejecutar_operacion(
+        "Operación 9: Reserva exitosa de sala (RES-01)",
+        lambda: gestor.crear_y_procesar_reserva(
+            id_reserva="RES-01",
+            id_cliente="CLI-01",
+            id_servicio="SAL-01",
+            duracion_horas=4,
+            cantidad=12,
+            impuesto_pct=0.19,
+            descuento_pct=0.10,
+        ),
+    )
+
+    # Op 10: Reserva exitosa de asesoría especializada
+    ejecutar_operacion(
+        "Operación 10: Reserva exitosa de asesoría (RES-02)",
+        lambda: gestor.crear_y_procesar_reserva(
+            id_reserva="RES-02",
+            id_cliente="CLI-02",
+            id_servicio="ASE-01",
+            duracion_horas=3,
+            cantidad=4,
+        ),
+    )
+
+    # Op 11: Reserva fallida por exceder stock / capacidad
+    ejecutar_operacion(
+        "Operación 11: Reserva fallida por exceso de stock (RES-03)",
+        lambda: gestor.crear_y_procesar_reserva(
+            id_reserva="RES-03",
+            id_cliente="CLI-01",
+            id_servicio="EQ-01",
+            duracion_horas=5,
+            cantidad=25,
+        ),
+    )
+
+    # Op 12: Reserva fallida por cliente inexistente y posterior cancelación de reserva existente
+    ejecutar_operacion(
+        "Operación 12A: Reserva fallida por cliente inexistente (RES-04)",
+        lambda: gestor.crear_y_procesar_reserva(
+            id_reserva="RES-04",
+            id_cliente="CLI-99",
+            id_servicio="SAL-01",
+            duracion_horas=2,
+            cantidad=5,
+        ),
+    )
+
+    ejecutar_operacion(
+        "Operación 12B: Cancelación válida de reserva existente (RES-01)",
+        lambda: gestor.cancelar_reserva("RES-01", "Reprogramación de reunión"),
+    )
+
+    print("\n=== RESUMEN FINAL EN MEMORIA ===")
+    print(f"Clientes registrados: {len(gestor.clientes)}")
+    print(f"Servicios registrados: {len(gestor.servicios)}")
+    print(f"Reservas almacenadas: {len(gestor.reservas)}")
+    print(f"Archivo de log generado en: {gestor.ruta_log.resolve()}")
+
+
+if __name__ == "__main__":
+    main()
