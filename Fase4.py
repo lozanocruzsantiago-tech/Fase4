@@ -431,3 +431,165 @@ class AsesoriaEspecializada(Servicio):
             f"Asesoría [{self.id_entidad}] - {self.nombre} ({self.especialidad}): "
             f"Tarifa/h ${self.tarifa_base:.2f} ({estado})"
         )
+        """Gestión de reservas de servicios para Software FJ con control de estados y excepciones."""
+
+from datetime import datetime
+from exceptions import (
+    CalculoInconsistenteError,
+    OperacionNoPermitidaError,
+    ParametroFaltanteError,
+    ReservaError,
+    SoftwareFJError,
+    ValidacionDatoError,
+)
+from models import Cliente, EntidadBase
+from services import Servicio
+
+
+class Reserva(EntidadBase):
+    """Integra un cliente, un servicio y la duración para gestionar el ciclo de una reserva."""
+
+    ESTADOS_VALIDOS = ("PENDIENTE", "CONFIRMADA", "CANCELADA")
+
+    def __init__(
+        self,
+        id_reserva: str,
+        cliente: Cliente,
+        servicio: Servicio,
+        duracion_horas: int,
+        cantidad: int = 1,
+        impuesto_pct: float = 0.19,
+        descuento_pct: float = 0.0,
+    ) -> None:
+        super().__init__(id_reserva)
+
+        if not isinstance(cliente, Cliente):
+            raise ValidacionDatoError("Debe proporcionarse una instancia válida de Cliente.", campo="cliente")
+        if not cliente.activo:
+            raise OperacionNoPermitidaError(
+                f"El cliente '{cliente.nombre}' ({cliente.id_entidad}) está inactivo y no puede reservar."
+            )
+        if not isinstance(servicio, Servicio):
+            raise ValidacionDatoError("Debe proporcionarse una instancia válida de Servicio.", campo="servicio")
+        if duracion_horas is None:
+            raise ParametroFaltanteError("duracion_horas", "La duración de la reserva es obligatoria.")
+
+        self._cliente: Cliente = cliente
+        self._servicio: Servicio = servicio
+        self._duracion_horas: int = duracion_horas
+        self._cantidad: int = cantidad
+        self._impuesto_pct: float = impuesto_pct
+        self._descuento_pct: float = descuento_pct
+        self._estado: str = "PENDIENTE"
+        self._total_calculado: float | None = None
+        self._fecha_creacion: str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+    @property
+    def cliente(self) -> Cliente:
+        return self._cliente
+
+    @property
+    def servicio(self) -> Servicio:
+        return self._servicio
+
+    @property
+    def duracion_horas(self) -> int:
+        return self._duracion_horas
+
+    @property
+    def cantidad(self) -> int:
+        return self._cantidad
+
+    @property
+    def estado(self) -> str:
+        return self._estado
+
+    @property
+    def total_calculado(self) -> float | None:
+        return self._total_calculado
+
+    def calcular_total(self) -> float:
+        """Calcula y almacena el costo total de la reserva delegando en el servicio."""
+        try:
+            total = self._servicio.calcular_costo(
+                self._duracion_horas,
+                self._cantidad,
+                self._impuesto_pct,
+                self._descuento_pct,
+            )
+        except CalculoInconsistenteError as exc:
+            # Encadena la excepción de cálculo con el contexto de la reserva
+            raise ReservaError(
+                f"No fue posible calcular el costo de la reserva '{self.id_entidad}'."
+            ) from exc
+        except SoftwareFJError:
+            raise
+
+        self._total_calculado = total
+        return total
+
+    def confirmar(self) -> float:
+        """Confirma una reserva pendiente tras calcular y validar su costo total."""
+        if self._estado == "CANCELADA":
+            raise OperacionNoPermitidaError(
+                f"No se puede confirmar la reserva '{self.id_entidad}' porque ya fue cancelada."
+            )
+        if self._estado == "CONFIRMADA":
+            raise OperacionNoPermitidaError(
+                f"La reserva '{self.id_entidad}' ya se encuentra confirmada."
+            )
+
+        total = self.calcular_total()
+        self._estado = "CONFIRMADA"
+        return total
+
+    def cancelar(self, motivo: str = "Cancelación solicitada por el usuario") -> None:
+        """Cancela una reserva activa o pendiente."""
+        if self._estado == "CANCELADA":
+            raise OperacionNoPermitidaError(
+                f"La reserva '{self.id_entidad}' ya está cancelada."
+            )
+        if not motivo or not str(motivo).strip():
+            raise ParametroFaltanteError("motivo", "Debe indicar un motivo para cancelar la reserva.")
+
+        self._estado = "CANCELADA"
+
+    def procesar(self) -> dict[str, object]:
+        """Ejecuta el flujo completo de validación, cálculo y confirmación de la reserva."""
+        resultado: dict[str, object] = {
+            "id_reserva": self.id_entidad,
+            "procesada": False,
+            "estado_final": self._estado,
+            "total": None,
+        }
+
+        try:
+            self._servicio.verificar_disponibilidad()
+            total = self.confirmar()
+        except SoftwareFJError as exc:
+            # Encadena cualquier error de dominio en un error contextual de procesamiento
+            raise ReservaError(
+                f"Fallo al procesar la reserva '{self.id_entidad}' ({exc})."
+            ) from exc
+        except Exception as exc:
+            raise ReservaError(
+                f"Error inesperado al procesar la reserva '{self.id_entidad}'."
+            ) from exc
+        else:
+            # Se ejecuta solo si no hubo excepciones en el bloque try
+            resultado["procesada"] = True
+            resultado["estado_final"] = self._estado
+            resultado["total"] = total
+            return resultado
+        finally:
+            # Se ejecuta siempre para dejar constancia del intento de procesamiento
+            resultado["ultima_revision"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+    def describir(self) -> str:
+        """Retorna un resumen legible de la reserva."""
+        monto_txt = f"${self._total_calculado:.2f}" if self._total_calculado is not None else "Pendiente"
+        return (
+            f"Reserva [{self.id_entidad}] | Estado: {self._estado} | "
+            f"Cliente: {self._cliente.nombre} | Servicio: {self._servicio.nombre} | "
+            f"Duración: {self._duracion_horas}h (x{self._cantidad}) | Total: {monto_txt}"
+        )
