@@ -593,3 +593,164 @@ class Reserva(EntidadBase):
             f"Cliente: {self._cliente.nombre} | Servicio: {self._servicio.nombre} | "
             f"Duración: {self._duracion_horas}h (x{self._cantidad}) | Total: {monto_txt}"
         )
+        """Gestor central en memoria (sin base de datos) con registro de eventos y errores en log."""
+
+import logging
+from pathlib import Path
+from booking import Reserva
+from exceptions import (
+    OperacionNoPermitidaError,
+    ParametroFaltanteError,
+    ReservaError,
+    SoftwareFJError,
+    ValidacionDatoError,
+)
+from models import Cliente
+from services import Servicio
+
+
+class GestorSoftwareFJ:
+    """Administra clientes, servicios y reservas en listas en memoria y registra en archivo log."""
+
+    def __init__(self, archivo_log: str = "software_fj.log") -> None:
+        self.clientes: list[Cliente] = []
+        self.servicios: list[Servicio] = []
+        self.reservas: list[Reserva] = []
+        self.ruta_log = Path(archivo_log)
+        self.logger = self._configurar_logger()
+
+    def _configurar_logger(self) -> logging.Logger:
+        """Configura el logger para escribir eventos y errores en el archivo .log y consola."""
+        logger = logging.getLogger("SoftwareFJLogger")
+        logger.setLevel(logging.INFO)
+        logger.propagate = False
+
+        # Evita duplicar handlers si se instancia más de una vez
+        if not logger.handlers:
+            formato = logging.Formatter(
+                "%(asctime)s | %(levelname)-8s | %(message)s",
+                datefmt="%Y-%m-%d %H:%M:%S",
+            )
+
+            file_handler = logging.FileHandler(self.ruta_log, mode="a", encoding="utf-8")
+            file_handler.setLevel(logging.INFO)
+            file_handler.setFormatter(formato)
+
+            console_handler = logging.StreamHandler()
+            console_handler.setLevel(logging.INFO)
+            console_handler.setFormatter(formato)
+
+            logger.addHandler(file_handler)
+            logger.addHandler(console_handler)
+
+        return logger
+
+    def _buscar_cliente(self, id_cliente: str) -> Cliente:
+        clave = id_cliente.strip().upper()
+        for cliente in self.clientes:
+            if cliente.id_entidad == clave:
+                return cliente
+        raise ValidacionDatoError(f"No existe un cliente registrado con ID '{clave}'.", campo="id_cliente")
+
+    def _buscar_servicio(self, id_servicio: str) -> Servicio:
+        clave = id_servicio.strip().upper()
+        for servicio in self.servicios:
+            if servicio.id_entidad == clave:
+                return servicio
+        raise ValidacionDatoError(f"No existe un servicio registrado con ID '{clave}'.", campo="id_servicio")
+
+    def registrar_cliente(self, cliente: Cliente) -> Cliente:
+        """Registra un objeto Cliente en la lista en memoria evitando IDs duplicados."""
+        try:
+            if not isinstance(cliente, Cliente):
+                raise ValidacionDatoError("El objeto proporcionado no es una instancia de Cliente.")
+            if any(c.id_entidad == cliente.id_entidad for c in self.clientes):
+                raise OperacionNoPermitidaError(
+                    f"Ya existe un cliente registrado con el ID '{cliente.id_entidad}'."
+                )
+            self.clientes.append(cliente)
+        except SoftwareFJError as exc:
+            self.logger.error("Fallo al registrar cliente: %s", exc)
+            raise
+        else:
+            self.logger.info("Cliente registrado correctamente: %s", cliente.describir())
+            return cliente
+        finally:
+            self.logger.debug("Operación registrar_cliente evaluada (total clientes: %d).", len(self.clientes))
+
+    def registrar_servicio(self, servicio: Servicio) -> Servicio:
+        """Registra un objeto Servicio en la lista en memoria evitando IDs duplicados."""
+        try:
+            if not isinstance(servicio, Servicio):
+                raise ValidacionDatoError("El objeto proporcionado no es una instancia de Servicio.")
+            if any(s.id_entidad == servicio.id_entidad for s in self.servicios):
+                raise OperacionNoPermitidaError(
+                    f"Ya existe un servicio registrado con el ID '{servicio.id_entidad}'."
+                )
+            self.servicios.append(servicio)
+        except SoftwareFJError as exc:
+            self.logger.error("Fallo al registrar servicio: %s", exc)
+            raise
+        else:
+            self.logger.info("Servicio registrado correctamente: %s", servicio.describir())
+            return servicio
+
+    def crear_y_procesar_reserva(
+        self,
+        id_reserva: str,
+        id_cliente: str,
+        id_servicio: str,
+        duracion_horas: int,
+        cantidad: int = 1,
+        impuesto_pct: float = 0.19,
+        descuento_pct: float = 0.0,
+    ) -> Reserva:
+        """Crea y procesa una reserva validando cliente, servicio y reglas de negocio."""
+        if not id_reserva or not str(id_reserva).strip():
+            err = ParametroFaltanteError("id_reserva", "El ID de la reserva es obligatorio.")
+            self.logger.error("Fallo al crear reserva: %s", err)
+            raise err
+
+        try:
+            cliente = self._buscar_cliente(id_cliente)
+            servicio = self._buscar_servicio(id_servicio)
+            reserva = Reserva(
+                id_reserva=id_reserva,
+                cliente=cliente,
+                servicio=servicio,
+                duracion_horas=duracion_horas,
+                cantidad=cantidad,
+                impuesto_pct=impuesto_pct,
+                descuento_pct=descuento_pct,
+            )
+            resultado = reserva.procesar()
+            self.reservas.append(reserva)
+        except SoftwareFJError as exc:
+            self.logger.error("Fallo en reserva '%s': %s", id_reserva, exc)
+            raise
+        except Exception as exc:
+            envuelto = ReservaError(f"Error no controlado en reserva '{id_reserva}'.")
+            self.logger.error("Fallo crítico en reserva '%s': %s", id_reserva, envuelto)
+            raise envuelto from exc
+        else:
+            self.logger.info(
+                "Reserva procesada con éxito [%s] | Total: $%.2f | %s",
+                reserva.id_entidad,
+                resultado["total"],
+                reserva.describir(),
+            )
+            return reserva
+
+    def cancelar_reserva(self, id_reserva: str, motivo: str) -> None:
+        """Busca y cancela una reserva registrada."""
+        clave = id_reserva.strip().upper()
+        try:
+            for reserva in self.reservas:
+                if reserva.id_entidad == clave:
+                    reserva.cancelar(motivo)
+                    self.logger.info("Reserva '%s' cancelada. Motivo: %s", clave, motivo)
+                    return
+            raise ValidacionDatoError(f"No se encontró la reserva '{clave}' para cancelar.", campo="id_reserva")
+        except SoftwareFJError as exc:
+            self.logger.error("Error al cancelar reserva '%s': %s", clave, exc)
+            raise
