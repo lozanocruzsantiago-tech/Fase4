@@ -1,8 +1,23 @@
-"""Módulo de excepciones personalizadas -  sistema de Software FJ."""
+"""
+Sistema Integral de Gestión de Clientes, Servicios y Reservas - Software FJ.
+Versión consolidada en un único archivo ejecutable (sin base de datos).
+"""
+
+from abc import ABC, abstractmethod
+from datetime import datetime
+import logging
+from pathlib import Path
+import re
+from typing import overload
+
+
+# ==============================================================================
+# 1. EXCEPCIONES PERSONALIZADAS
+# ==============================================================================
 
 
 class SoftwareFJError(Exception):
-    """Excepción base para todos los errores y operación del sistema."""
+    """Excepción base para todos los errores de negocio y operación del sistema."""
 
     def __init__(self, mensaje: str, codigo: str = "ERR_GENERAL") -> None:
         self.codigo = codigo
@@ -55,11 +70,10 @@ class CalculoInconsistenteError(SoftwareFJError):
     def __init__(self, mensaje: str) -> None:
         super().__init__(mensaje, codigo="ERR_CALCULO_INCONSISTENTE")
 
-"""Modelos base y entidad Cliente con encapsulación y validaciones estrictas."""
 
-from abc import ABC, abstractmethod
-import re
-from exceptions import ParametroFaltanteError, ValidacionDatoError
+# ==============================================================================
+# 2. MODELOS BASE Y CLIENTE
+# ==============================================================================
 
 
 class EntidadBase(ABC):
@@ -168,17 +182,10 @@ class Cliente(EntidadBase):
             f"Correo: {self.correo} | Tel: {self.telefono} | Estado: {estado}"
         )
 
-"""Jerarquía de servicios especializados para Software FJ con polimorfismo y sobrecarga."""
 
-from abc import abstractmethod
-from typing import overload
-from exceptions import (
-    CalculoInconsistenteError,
-    ParametroFaltanteError,
-    ServicioNoDisponibleError,
-    ValidacionDatoError,
-)
-from models import EntidadBase
+# ==============================================================================
+# 3. JERARQUÍA DE SERVICIOS ESPECIALIZADOS
+# ==============================================================================
 
 
 class Servicio(EntidadBase):
@@ -431,19 +438,11 @@ class AsesoriaEspecializada(Servicio):
             f"Asesoría [{self.id_entidad}] - {self.nombre} ({self.especialidad}): "
             f"Tarifa/h ${self.tarifa_base:.2f} ({estado})"
         )
-        """Gestión de reservas de servicios para Software FJ con control de estados y excepciones."""
 
-from datetime import datetime
-from exceptions import (
-    CalculoInconsistenteError,
-    OperacionNoPermitidaError,
-    ParametroFaltanteError,
-    ReservaError,
-    SoftwareFJError,
-    ValidacionDatoError,
-)
-from models import Cliente, EntidadBase
-from services import Servicio
+
+# ==============================================================================
+# 4. GESTIÓN DE RESERVAS
+# ==============================================================================
 
 
 class Reserva(EntidadBase):
@@ -593,20 +592,11 @@ class Reserva(EntidadBase):
             f"Cliente: {self._cliente.nombre} | Servicio: {self._servicio.nombre} | "
             f"Duración: {self._duracion_horas}h (x{self._cantidad}) | Total: {monto_txt}"
         )
-        """Gestor central en memoria (sin base de datos) con registro de eventos y errores en log."""
 
-import logging
-from pathlib import Path
-from booking import Reserva
-from exceptions import (
-    OperacionNoPermitidaError,
-    ParametroFaltanteError,
-    ReservaError,
-    SoftwareFJError,
-    ValidacionDatoError,
-)
-from models import Cliente
-from services import Servicio
+
+# ==============================================================================
+# 5. GESTOR EN MEMORIA Y LOGGING
+# ==============================================================================
 
 
 class GestorSoftwareFJ:
@@ -754,12 +744,11 @@ class GestorSoftwareFJ:
         except SoftwareFJError as exc:
             self.logger.error("Error al cancelar reserva '%s': %s", clave, exc)
             raise
-            """Simulación integral del sistema de Software FJ (12 operaciones con manejo de errores)."""
 
-from exceptions import SoftwareFJError
-from manager import GestorSoftwareFJ
-from models import Cliente
-from services import AlquilerEquipo, AsesoriaEspecializada, ReservaSala
+
+# ==============================================================================
+# 6. SIMULACIÓN DE OPERACIONES
+# ==============================================================================
 
 
 def ejecutar_operacion(nombre_op: str, accion) -> None:
